@@ -3,10 +3,15 @@
 //! [`Fixture::poll`] is called in a tight loop. Arbitration (see `AGENTS.md`):
 //! - Host commands are answered in arrival order; each answer is complete before the next.
 //! - A debounced button press scans only when no host bytes are pending (no queued command,
-//!   no fresh partial line); otherwise the press is ignored. Presses during a command or scan
-//!   are ignored too, and the button must be released before it can fire again.
+//!   no partial line); otherwise the press is ignored. Presses during a command or scan are
+//!   ignored too, and the button must be released before it can fire again.
 //! - Lines that start arriving during a button scan are tagged: a tagged `SCAN` is answered by
-//!   that scan's line (nothing more is sent), a tagged `PING` is answered right after it.
+//!   that scan's line (nothing more is sent), a tagged `PING` is answered right after it. A
+//!   tagged line that completes more than [`COALESCE_GRACE_US`] after the scan line went out
+//!   is an ordinary command.
+//! - A partial line (or RX-error discard state) idle for [`FixtureConfig::stale_line_us`] is
+//!   dropped, so line noise or a glitch byte neither blocks the button nor corrupts the next
+//!   command.
 
 use crate::button::Debouncer;
 use crate::hw::{Board, RxEvent, SerialPort};
@@ -22,8 +27,9 @@ pub struct FixtureConfig {
     pub scan: ScanConfig,
     /// The button level must hold this long to count as pressed or released.
     pub debounce_us: u32,
-    /// An unterminated line idle longer than this no longer blocks the button (line noise or a
-    /// half-typed terminal command must not disable it forever). The line itself is kept.
+    /// An unterminated line (or one hit by an RX error) on which nothing has arrived for this
+    /// long is discarded: line noise, a glitch byte at port open or a half-typed terminal
+    /// command must neither block the button nor prefix the next command.
     pub stale_line_us: u32,
 }
 
@@ -59,6 +65,11 @@ pub enum Activity {
     PressIgnored,
 }
 
+/// A `SCAN` that started arriving during a button scan is coalesced only if it completes
+/// within this long after that scan's line went out (a command straddling the end of the
+/// line); a later one is a new request and gets its own scan.
+pub const COALESCE_GRACE_US: u64 = 100_000;
+
 /// Received bytes handled per drain call; bounds the time spent away from other work.
 const MAX_DRAIN_BYTES: usize = 256;
 const QUEUE_CAPACITY: usize = 8;
@@ -69,8 +80,7 @@ pub struct Fixture<B, S> {
     serial: S,
     board_id: BoardId,
     config: FixtureConfig,
-    lines: LineReader,
-    queue: CommandQueue,
+    input: HostInput,
     button: Debouncer,
     readings: Readings,
 }
@@ -86,8 +96,12 @@ impl<B: Board, S: SerialPort> Fixture<B, S> {
             serial,
             board_id,
             config,
-            lines: LineReader::new(),
-            queue: CommandQueue::new(),
+            input: HostInput {
+                lines: LineReader::new(),
+                queue: CommandQueue::new(),
+                stale_line_us: u64::from(config.stale_line_us),
+                coalesce_until_us: 0,
+            },
             button: Debouncer::new(pressed, now, config.debounce_us),
             readings: Readings::new(),
         }
@@ -96,9 +110,9 @@ impl<B: Board, S: SerialPort> Fixture<B, S> {
     /// Does at most one unit of work (one answer or one button scan) and returns what it did.
     pub fn poll(&mut self) -> Activity {
         let now = self.board.now_us();
-        self.drain_rx(now, false);
+        self.input.drain(&mut self.serial, now, false);
 
-        if let Some(received) = self.queue.pop() {
+        if let Some(received) = self.input.queue.pop() {
             let activity = self.answer(received);
             self.suppress_button();
             return activity;
@@ -110,8 +124,8 @@ impl<B: Board, S: SerialPort> Fixture<B, S> {
         }
         // Bytes may have arrived while debouncing: check once more right before scanning.
         let now = self.board.now_us();
-        self.drain_rx(now, false);
-        if self.host_pending(now) {
+        self.input.drain(&mut self.serial, now, false);
+        if self.input.pending() {
             return Activity::PressIgnored;
         }
         let stats = self.run_scan(true);
@@ -170,34 +184,23 @@ impl<B: Board, S: SerialPort> Fixture<B, S> {
             serial,
             board_id,
             config,
-            lines,
-            queue,
+            input,
             readings,
             ..
         } = self;
+        if button {
+            input.coalesce_until_us = u64::MAX;
+        }
         let stats = scan(board, &config.scan, readings, |now| {
-            drain_into(serial, lines, queue, now, button);
+            input.drain(serial, now, button);
         });
         write_scan_line(serial, board_id, stats.scan_ms, readings);
         let now = board.now_us();
-        drain_into(serial, lines, queue, now, button);
+        input.drain(serial, now, button);
+        if button {
+            input.coalesce_until_us = now.saturating_add(COALESCE_GRACE_US);
+        }
         stats
-    }
-
-    fn drain_rx(&mut self, now: u64, tagging: bool) {
-        drain_into(
-            &mut self.serial,
-            &mut self.lines,
-            &mut self.queue,
-            now,
-            tagging,
-        );
-    }
-
-    fn host_pending(&self, now: u64) -> bool {
-        !self.queue.is_empty()
-            || (self.lines.is_partial()
-                && self.lines.idle_us(now) < u64::from(self.config.stale_line_us))
     }
 
     fn suppress_button(&mut self) {
@@ -207,23 +210,45 @@ impl<B: Board, S: SerialPort> Fixture<B, S> {
     }
 }
 
-fn drain_into<S: SerialPort>(
-    serial: &mut S,
-    lines: &mut LineReader,
-    queue: &mut CommandQueue,
-    now: u64,
-    tagging: bool,
-) {
-    for _ in 0..MAX_DRAIN_BYTES {
-        match serial.poll_rx() {
-            RxEvent::Idle => break,
-            RxEvent::Byte(byte) => {
-                if let Some(received) = lines.push(byte, now, tagging) {
-                    queue.push(received);
+/// Host input: line assembly plus the commands awaiting an answer.
+struct HostInput {
+    lines: LineReader,
+    queue: CommandQueue,
+    stale_line_us: u64,
+    /// Tagged lines completing after this time are ordinary commands.
+    coalesce_until_us: u64,
+}
+
+impl HostInput {
+    /// Reads what the UART has received. `tagging` marks lines that start now (button scan).
+    fn drain<S: SerialPort>(&mut self, serial: &mut S, now: u64, tagging: bool) {
+        let mut received_any = false;
+        for _ in 0..MAX_DRAIN_BYTES {
+            match serial.poll_rx() {
+                RxEvent::Idle => break,
+                RxEvent::Byte(byte) => {
+                    received_any = true;
+                    if let Some(mut received) = self.lines.push(byte, now, tagging) {
+                        received.tagged &= now <= self.coalesce_until_us;
+                        self.queue.push(received);
+                    }
+                }
+                RxEvent::Error => {
+                    received_any = true;
+                    self.lines.poison(now, tagging);
                 }
             }
-            RxEvent::Error => lines.poison(now, tagging),
         }
+        // Judge a line's age only once the UART is quiet: bytes that queued up while the
+        // fixture was busy (scan, transmit) have just been appended above.
+        if !received_any {
+            self.lines.expire(now, self.stale_line_us);
+        }
+    }
+
+    /// Host bytes are pending: a queued command or a partial line.
+    fn pending(&self) -> bool {
+        !self.queue.is_empty() || self.lines.is_partial()
     }
 }
 
@@ -250,10 +275,12 @@ impl CommandQueue {
 
     fn push(&mut self, received: Received) {
         if self.len < QUEUE_CAPACITY
-            && let Some(slot) = self.items.get_mut((self.head + self.len) % QUEUE_CAPACITY)
+            && let Some(slot) = self
+                .items
+                .get_mut(self.head.wrapping_add(self.len) % QUEUE_CAPACITY)
         {
             *slot = Some(received);
-            self.len += 1;
+            self.len = self.len.saturating_add(1);
         }
     }
 
@@ -262,8 +289,8 @@ impl CommandQueue {
             return None;
         }
         let item = self.items.get_mut(self.head).and_then(Option::take);
-        self.head = (self.head + 1) % QUEUE_CAPACITY;
-        self.len -= 1;
+        self.head = self.head.wrapping_add(1) % QUEUE_CAPACITY;
+        self.len = self.len.saturating_sub(1);
         item
     }
 }

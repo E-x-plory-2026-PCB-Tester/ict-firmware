@@ -68,6 +68,50 @@ fn empty_lines_and_garbage_produce_no_output() {
 }
 
 #[test]
+fn glitch_bytes_around_a_command_are_ignored() {
+    let (mut fx, time) = fixture();
+    fx.serial_mut().send_at(2_000, b"\x00PING\xFF\n");
+    fx.serial_mut().send_at(3_000, b"\xFF\xFEping\x00\r\n");
+    let acts = run_until(&mut fx, &time, 10_000);
+    assert_eq!(acts, vec![Activity::Pong; 2]);
+    assert_eq!(fx.serial().out, b"PONG\nPONG\n");
+}
+
+#[test]
+fn stray_printable_byte_expires_before_the_next_command() {
+    let (mut fx, time) = fixture();
+    fx.serial_mut().send_at(2_000, b"x");
+    fx.serial_mut().send_at(3_000_000, b"PING\n");
+    run_until(&mut fx, &time, 3_100_000);
+    assert_eq!(fx.serial().out, b"PONG\n");
+}
+
+#[test]
+fn rx_error_between_commands_does_not_eat_the_next_one() {
+    let (mut fx, time) = fixture();
+    fx.serial_mut().error_at(2_000);
+    fx.serial_mut().send_at(3_000_000, b"PING\n");
+    run_until(&mut fx, &time, 3_100_000);
+    assert_eq!(fx.serial().out, b"PONG\n");
+}
+
+#[test]
+fn line_split_across_a_long_transmit_is_not_expired() {
+    let (mut fx, time) = fixture();
+    fx.serial_mut().tx_us_per_byte = 87; // 115200 8N1: the scan line takes ~0.52 s
+    fx.serial_mut().send_at(2_000, b"SCAN\n");
+    // "PI" is read between pairs near the end of the scan; "NG\n" arrives 150 ms later,
+    // while the line is still being sent, and is only read after it (> 0.5 s later).
+    fx.serial_mut().send_at(190_000, b"PI");
+    fx.serial_mut().send_at(340_000, b"NG\n");
+    run_until(&mut fx, &time, 2_000_000);
+    let lines = fx.serial().lines();
+    assert_eq!(lines.len(), 2, "{:?}", lines.get(1));
+    assert!(is_scan_line(&lines[0]));
+    assert_eq!(lines[1], "PONG");
+}
+
+#[test]
 fn overlong_line_is_dropped_whole_and_does_not_leak_into_the_next() {
     let (mut fx, time) = fixture();
     let mut long = vec![b'X'; 100];

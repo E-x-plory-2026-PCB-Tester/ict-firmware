@@ -16,10 +16,19 @@ pub enum Command {
 }
 
 impl Command {
-    /// Parses one line (terminator already removed). Surrounding ASCII whitespace is ignored
-    /// and matching is ASCII case-insensitive; anything else is `None`.
+    /// Parses one line (terminator already removed). Leading and trailing bytes that are not
+    /// printable ASCII (whitespace, `NUL`, glitch bytes such as `0xFF`) are ignored and matching
+    /// is ASCII case-insensitive; anything else is `None`.
     pub fn parse(line: &[u8]) -> Option<Self> {
-        let line = line.trim_ascii();
+        let start = line
+            .iter()
+            .position(u8::is_ascii_graphic)
+            .unwrap_or(line.len());
+        let end = line
+            .iter()
+            .rposition(u8::is_ascii_graphic)
+            .map_or(start, |i| i.saturating_add(1));
+        let line = line.get(start..end).unwrap_or_default();
         if line.eq_ignore_ascii_case(CMD_PING.as_bytes()) {
             Some(Self::Ping)
         } else if line.eq_ignore_ascii_case(CMD_SCAN.as_bytes()) {
@@ -35,7 +44,8 @@ impl Command {
 pub struct Received {
     /// The command.
     pub command: Command,
-    /// The line's first byte arrived while the reader was tagging (during a button scan).
+    /// The line's first byte arrived while the reader was tagging (during a button scan). The
+    /// fixture clears it again for lines that complete too late to belong to that scan.
     pub tagged: bool,
 }
 
@@ -86,7 +96,7 @@ impl LineReader {
         }
         if let Some(slot) = self.buf.get_mut(self.len) {
             *slot = byte;
-            self.len += 1;
+            self.len = self.len.saturating_add(1);
         } else {
             self.discarding = true;
         }
@@ -111,6 +121,17 @@ impl LineReader {
     /// Microseconds since the last byte (or error) arrived.
     pub fn idle_us(&self, now_us: u64) -> u64 {
         now_us.saturating_sub(self.last_byte_us)
+    }
+
+    /// Drops an unterminated line (or the discard state after an RX error) on which nothing
+    /// has arrived for `max_idle_us`, so stray bytes never prefix the next command. Returns
+    /// whether something was dropped.
+    pub fn expire(&mut self, now_us: u64, max_idle_us: u64) -> bool {
+        let stale = self.is_partial() && self.idle_us(now_us) >= max_idle_us;
+        if stale {
+            self.reset();
+        }
+        stale
     }
 
     fn reset(&mut self) {

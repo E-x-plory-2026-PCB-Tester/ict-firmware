@@ -162,6 +162,8 @@ pub struct MockSerial {
     pub out: Vec<u8>,
     /// `(time, byte offset in out)` at every flush.
     pub flushes: Vec<(u64, usize)>,
+    /// Transmit time per byte (87 µs at 115200 8N1); 0 = instant.
+    pub tx_us_per_byte: u64,
 }
 
 impl MockSerial {
@@ -171,6 +173,7 @@ impl MockSerial {
             incoming: VecDeque::new(),
             out: Vec::new(),
             flushes: Vec::new(),
+            tx_us_per_byte: 0,
         }
     }
 
@@ -209,6 +212,8 @@ impl SerialPort for MockSerial {
 
     fn write_all(&mut self, bytes: &[u8]) {
         self.out.extend_from_slice(bytes);
+        let tx_us = self.tx_us_per_byte * u64::try_from(bytes.len()).unwrap();
+        self.time.set(self.time.get() + tx_us);
     }
 
     fn flush(&mut self) {

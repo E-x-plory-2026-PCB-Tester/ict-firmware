@@ -130,11 +130,44 @@ fn scan_sent_during_a_button_scan_is_answered_by_that_line() {
 fn scan_straddling_the_end_of_a_button_scan_is_still_coalesced() {
     let (mut fx, time) = fixture();
     fx.board_mut().button = Box::new(bouncy_press(10 * MS, 60 * MS));
-    fx.serial_mut().send_at(100 * MS, b"SC");
-    fx.serial_mut().send_at(2_000 * MS, b"AN\n");
+    // The button scan runs ~32-234 ms; the rest of the line lands just after it.
+    fx.serial_mut().send_at(200 * MS, b"SC");
+    fx.serial_mut().send_at(250 * MS, b"AN\n");
     let acts = run_until(&mut fx, &time, 3_000 * MS);
     assert!(acts.contains(&Activity::ScanCoalesced), "{acts:?}");
     assert_eq!(fx.serial().lines().len(), 1);
+}
+
+#[test]
+fn junk_during_a_button_scan_does_not_swallow_a_later_scan() {
+    let (mut fx, time) = fixture();
+    fx.board_mut().button = Box::new(bouncy_press(10 * MS, 60 * MS));
+    fx.serial_mut().send_at(100 * MS, b" ");
+    fx.serial_mut().send_at(10_000 * MS, b"SCAN\n");
+    let acts = run_until(&mut fx, &time, 11_000 * MS);
+    assert_eq!(button_scans(&acts), 1, "{acts:?}");
+    assert!(
+        acts.iter().any(|a| matches!(a, Activity::HostScan(_))),
+        "{acts:?}"
+    );
+    assert_eq!(
+        fx.serial().lines().len(),
+        2,
+        "the late SCAN gets its own line"
+    );
+}
+
+#[test]
+fn tagged_scan_completing_after_the_grace_window_gets_its_own_line() {
+    let (mut fx, time) = fixture();
+    fx.board_mut().button = Box::new(bouncy_press(10 * MS, 60 * MS));
+    // Starts during the scan (ends ~234 ms), completes 300 ms after it: within the stale
+    // timeout but past the 100 ms coalescing grace.
+    fx.serial_mut().send_at(200 * MS, b" ");
+    fx.serial_mut().send_at(540 * MS, b"SCAN\n");
+    let acts = run_until(&mut fx, &time, 2_000 * MS);
+    assert!(!acts.contains(&Activity::ScanCoalesced), "{acts:?}");
+    assert_eq!(fx.serial().lines().len(), 2);
 }
 
 #[test]
