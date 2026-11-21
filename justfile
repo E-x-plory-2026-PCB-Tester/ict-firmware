@@ -55,9 +55,10 @@ flash *args: build-fw
     {{ esp }} espflash flash --monitor --chip esp32 {{ args }} {{ fw_elf }}
 
 # Live simulator on a socat virtual serial port for ICT-SCAN PRO (Ctrl+C stops it)
+[positional-arguments]
 sim scenario="good" *args:
     cargo build -q -p ict-sim
-    scripts/sim-pty.sh --scenario {{ scenario }} {{ args }}
+    scripts/sim-pty.sh --scenario "$1" "${@:2}"
 
 # ICT-SCAN PRO with the `just sim` port in its port menu (run `just sim` in another terminal)
 app:

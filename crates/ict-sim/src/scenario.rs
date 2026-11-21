@@ -88,7 +88,7 @@ pub fn golden_board() -> Vec<Element> {
             name: "VCC-GND",
             pins: (0, 15),
             kind: "linia",
-            value: "10 kΩ load + rail capacitance",
+            value: "10 kΩ load",
             part: r(0, 15, 10_000.0),
         },
         Element {
@@ -141,6 +141,19 @@ pub fn golden_board() -> Vec<Element> {
             part: r(13, 14, 330.0),
         },
     ]
+}
+
+/// How `element` is actually fitted in `scenario` (for the startup log).
+pub fn fitted_value(scenario: Scenario, element: &Element) -> String {
+    match (scenario, element.name) {
+        (Scenario::Short, "VCC-GND") => {
+            format!("{} + 0.05 Ω solder bridge  <- FAULT", element.value)
+        }
+        (Scenario::BadResistor, "R1") => "1.5 kΩ pull-up  <- FAULT (should be 1 kΩ)".to_owned(),
+        (Scenario::ReversedDiode, "D1") => "1N4148, anode 8  <- FAULT (reversed)".to_owned(),
+        (Scenario::Open, "R2") => "open  <- FAULT (cold joint; should be 2.2 kΩ)".to_owned(),
+        _ => element.value.to_owned(),
+    }
 }
 
 /// Netlist for `scenario`. `rail_cap_f` sits across `VCC-GND` on boards that are fitted.

@@ -7,7 +7,7 @@
 //! Every pin also leaks 1 GΩ to `GND` so floating nodes keep the system solvable.
 
 /// Fixture pins.
-pub const PINS: usize = 16;
+pub const PINS: usize = ict_core::protocol::CHANNELS;
 const TAP: usize = PINS;
 const NODES: usize = PINS + 1;
 

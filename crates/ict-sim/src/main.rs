@@ -154,13 +154,17 @@ fn describe_board(o: &Options) {
         );
         return;
     }
-    eprintln!("ict-sim: board (pin 0 = VCC, pin 15 = GND):");
+    eprintln!("ict-sim: board as fitted (pin 0 = VCC, pin 15 = GND):");
     for e in golden_board() {
         eprintln!(
             "ict-sim:   {:<8} pins {:>2}-{:<2} {}",
-            e.name, e.pins.0, e.pins.1, e.value
+            e.name,
+            e.pins.0,
+            e.pins.1,
+            scenario::fitted_value(o.scenario, &e)
         );
     }
+    eprintln!("ict-sim:   {:<8} pins  0-15 {} nF", "C-rail", o.rail_cap_nf);
 }
 
 fn log_activity(activity: Activity) {
