@@ -272,3 +272,26 @@ fn between_pairs_hook_runs_once_per_pair_with_increasing_time() {
     assert!(times.windows(2).all(|w| w[0] < w[1]));
     assert_eq!(stats.unsettled, 0);
 }
+
+#[test]
+fn frozen_clock_cannot_trap_a_pair_connected() {
+    let mut b = board();
+    b.adc_us = 0; // reads take no time: the time limits alone could never end the loop
+    let reads = Cell::new(0_u32);
+    b.model = Box::new(move |_, _| {
+        reads.set(reads.get() + 1);
+        if (reads.get() / 8).is_multiple_of(2) {
+            100
+        } else {
+            3000
+        }
+    });
+    let cfg = ScanConfig::DEFAULT;
+    let mut extra = cfg.extra_budget_us;
+    let sample = measure_pair(&mut b, Pair::from_indices(0, 15).unwrap(), &cfg, &mut extra);
+    assert!(!sample.settled);
+    assert!(!b.enabled);
+    let read_count = b.events.iter().filter(|e| **e == Event::Read).count();
+    let max_windows = 2 + usize::try_from(ict_core::scan::MAX_EXTRA_WINDOWS).unwrap();
+    assert!(read_count <= max_windows * 8, "{read_count} reads");
+}

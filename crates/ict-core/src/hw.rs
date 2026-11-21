@@ -5,9 +5,13 @@
 
 use crate::protocol::{CHANNELS, PAIR_COUNT};
 
-/// Number of channels as `u8` (checked against [`CHANNELS`] at compile time).
-const CHANNELS_U8: u8 = 16;
-const _: () = assert!(CHANNELS_U8 as usize == CHANNELS);
+/// [`CHANNELS`] as `u8` (compile-time checked to fit).
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the assert below proves CHANNELS fits in u8"
+)]
+const CHANNELS_U8: u8 = CHANNELS as u8;
+const _: () = assert!(CHANNELS <= u8::MAX as usize && CHANNELS_U8 as usize == CHANNELS);
 
 /// One fixture channel (a `CD74HC4067` input), always `0..16`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -84,8 +88,8 @@ impl Pair {
     pub const fn index(self) -> usize {
         let a = self.source.0 as usize;
         let b = self.sink.0 as usize;
-        let column = if b > a { b - 1 } else { b };
-        a * (CHANNELS - 1) + column
+        let column = if b > a { b.saturating_sub(1) } else { b };
+        a.saturating_mul(CHANNELS - 1).saturating_add(column)
     }
 }
 

@@ -113,7 +113,7 @@ impl<'a, S: SerialPort> Buffered<'a, S> {
         }
         if let Some(slot) = self.buf.get_mut(self.len) {
             *slot = b;
-            self.len += 1;
+            self.len = self.len.saturating_add(1);
         }
     }
 
@@ -127,7 +127,7 @@ impl<'a, S: SerialPort> Buffered<'a, S> {
         let mut digits = [0u8; 10];
         let mut start = digits.len();
         loop {
-            start -= 1;
+            start = start.saturating_sub(1);
             if let Some(d) = digits.get_mut(start) {
                 // `value % 10 < 10`, so the cast cannot truncate.
                 *d = b'0' + (value % 10) as u8;

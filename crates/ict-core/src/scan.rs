@@ -24,6 +24,10 @@ use crate::protocol::{MV_MAX, PAIR_COUNT};
 /// Largest accepted [`ScanConfig::window`].
 pub const MAX_WINDOW: u8 = 64;
 
+/// Hard cap on windows beyond the first two per pair, independent of the clock: the time
+/// limits alone cannot end the loop if the clock does not advance across ADC reads.
+pub const MAX_EXTRA_WINDOWS: u32 = 256;
+
 /// Scan timing knobs. [`ScanConfig::DEFAULT`] targets ~0.2 s per scan on an ESP32
 /// (~40 µs per ADC1 conversion: 240 × (200 µs settle + 2 windows × 8 × 40 µs)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +175,7 @@ pub fn measure_pair<H: MuxBus + Adc + Clock>(
     let start = hw.now_us();
     hw.delay_us(cfg.settle_us);
     let mut previous = window_sum(&mut *hw, window, cfg.sample_gap_us);
+    let mut extra_windows: u32 = 0;
     loop {
         let window_start = hw.now_us();
         let current = window_sum(&mut *hw, window, cfg.sample_gap_us);
@@ -181,18 +186,22 @@ pub fn measure_pair<H: MuxBus + Adc + Clock>(
                 settled: true,
             };
         }
-        // Another window costs about as long as this one did.
-        let window_us = u32::try_from(now.saturating_sub(window_start)).unwrap_or(u32::MAX);
+        // Another window costs about as long as this one did (at least 1 µs, so the budget
+        // shrinks even with a coarse clock).
+        let window_us = u32::try_from(now.saturating_sub(window_start))
+            .unwrap_or(u32::MAX)
+            .max(1);
         let pair_us = now.saturating_sub(start);
         let over_pair_limit =
             pair_us.saturating_add(u64::from(window_us)) > u64::from(cfg.max_pair_us);
-        if over_pair_limit || *extra_left_us < window_us {
+        if over_pair_limit || *extra_left_us < window_us || extra_windows >= MAX_EXTRA_WINDOWS {
             return PairSample {
                 raw: mean(current, window),
                 settled: false,
             };
         }
-        *extra_left_us -= window_us;
+        *extra_left_us = extra_left_us.saturating_sub(window_us);
+        extra_windows = extra_windows.saturating_add(1);
         previous = current;
     }
 }
