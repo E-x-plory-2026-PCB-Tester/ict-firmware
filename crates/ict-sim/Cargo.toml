@@ -1,0 +1,14 @@
+[package]
+description            = "Host simulator: runs ict-core against simulated PCB faults over stdio / socat PTY"
+edition.workspace      = true
+license.workspace      = true
+name                   = "ict-sim"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[dependencies]
+ict-core = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

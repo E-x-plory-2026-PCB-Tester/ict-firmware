@@ -1,0 +1,16 @@
+[package]
+description            = "Hardware-independent ICT-SCAN PRO protocol, scanning and JSON formatting (no_std)"
+edition.workspace      = true
+license.workspace      = true
+name                   = "ict-core"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[features]
+default = []
+# Host-only conveniences (simulator, tests). The firmware builds without it.
+std = []
+
+[lints]
+workspace = true

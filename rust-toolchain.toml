@@ -1,0 +1,4 @@
+[toolchain]
+# Host crates (crates/*). `firmware/rust-toolchain.toml` overrides this with `esp`.
+channel    = "stable"
+components = ["clippy", "rustfmt"]

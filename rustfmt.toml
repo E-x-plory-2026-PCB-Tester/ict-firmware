@@ -1,0 +1,8 @@
+# Applies to the root workspace and to firmware/ (rustfmt walks up parent dirs).
+# Stable-only options so `stable` and `esp` rustfmt produce identical output.
+edition                  = "2024"
+style_edition            = "2024"
+max_width                = 100
+newline_style            = "Unix"
+use_field_init_shorthand = true
+use_try_shorthand        = true

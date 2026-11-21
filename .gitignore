@@ -1,0 +1,8 @@
+/target
+/firmware/target
+
+# Personal Claude Code overrides (project settings.json IS committed)
+/.claude/settings.local.json
+
+# rustfmt backups
+**/*.rs.bk
