@@ -70,7 +70,7 @@ DRAIN_MS=1500 .claude/skills/verify-serial/verify.sh -- socat - /dev/ttyUSB0,raw
 
 One scan takes ~0.3 s and its 6.3 KB reply ~0.55 s at 115200 baud: about 0.85 s end to end
 (measured on the simulator, which models ESP32 ADC timing) against the app's 4.5 s timeout.
-The worst case, with slowly charging rail capacitors, is bounded at about 1.4 s.
+The worst case, with slowly charging rail capacitors, is bounded at about 1.25 s.
 
 ## Wiring (NodeMCU ESP32 / ESP-WROOM-32D)
 
@@ -106,5 +106,9 @@ Notes for the builder:
   3300, a short about 134 mV, a silicon diode about 0.7 V forward and 3300 reverse. `R_cal`
   (≈ 140 Ω of mux on-resistance and wiring) is measured by the app's **⚙ Kalibruj**: remove
   the board and join any two needles with a wire.
+- Each pair settles adaptively (until consecutive sample windows agree, within a time
+  budget), which covers typical rail decoupling (≤ ~10 µF). Large bulk capacitors (tens of µF
+  and up) charge far too slowly through 3.3 kΩ to settle within a scan: readings across such a
+  rail depend on its residual charge, so judge that rail's result with care.
 - Do not change any GPIO. `GPIO6`–`11` belong to the module's flash, and `0`, `2`, `5`, `12`,
   `15` are strapping pins.
