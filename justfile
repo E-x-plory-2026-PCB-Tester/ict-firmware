@@ -22,9 +22,10 @@ fmt-check:
     cargo fmt --all --check
     cargo fmt --all --check --manifest-path firmware/Cargo.toml
 
-# Clippy for host crates; any warning fails
+# Clippy for host crates, plus ict-core without `std` (the firmware's build); any warning fails
 lint-host:
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy -p ict-core --no-default-features --all-targets -- -D warnings
 
 # Host tests: nextest (+ doctests) when installed, plain cargo test otherwise
 test:
