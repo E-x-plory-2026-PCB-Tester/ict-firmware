@@ -98,7 +98,7 @@ Works with the 30- and 38-pin NodeMCU boards. No strapping or flash pins are use
 | node **TAP** | ESP32 `GPIO34` | ADC sense (input-only pin) |
 | Mux B `SIG` (pin 1) | `GND` | |
 | Mux A `C`*n* and Mux B `C`*n* | Test needle *n* (*n* = 0..15) | Both muxes' channel *n* go to the same needle |
-| `GPIO34` | Optional Schottky clamp (e.g. BAT54S: to `GND` and to `3V3`) | Protects the ADC from charged capacitors on the board |
+| `GPIO34` | Optional Schottky clamp (e.g. BAT54S: to `GND` and to `3V3`), ~1 kΩ in series to `GPIO34` | Fit it for boards with rail capacitors (see notes) |
 | `GPIO27` | Optional push button to `GND` | Trigger button; internal pull-up, no resistor needed |
 
 Notes for the builder:
@@ -117,5 +117,14 @@ Notes for the builder:
   agree at once: the pair is accepted as settled and reads close to a dead short (~0.4 V at
   47 µF, ~0.14 V from 100 µF up, vs ~0.134 V for a real short) on a good board too, so the
   fixture cannot detect a `VCC`-`GND` short on such a rail.
+- Fit the clamp when boards under test carry capacitors on a rail. The reverse pair (`15 → 0`)
+  charges such a rail backwards, and if it has not discharged by the next `0 → 15` pair, it
+  pulls the tap and `GPIO34` below ground (absolute maximum −0.3 V). The clamp holds that to a
+  Schottky drop; the series resistor limits the current.
 - Do not change any GPIO. `GPIO6`–`11` belong to the module's flash, and `0`, `2`, `5`, `12`,
   `15` are strapping pins.
+
+## License
+
+[GPL-3.0-or-later](LICENSE): GNU General Public License, version 3 or (at your option) any
+later version.
