@@ -8,6 +8,9 @@ esp := "bash -c 'source \"$HOME/export-esp.sh\" && \"$@\"' esp-env"
 
 fw_elf := "target/xtensa-esp32-none-elf/release/firmware"
 
+# Checkout of the ICT-SCAN PRO desktop app (testuj_plytke.py), for `just app`.
+app_dir := env("ICT_APP_DIR", "../pcb-ict-diagnostics")
+
 # List recipes
 default:
     @just --list --unsorted
@@ -50,6 +53,20 @@ build-fw:
 [working-directory('firmware')]
 flash *args: build-fw
     {{ esp }} espflash flash --monitor --chip esp32 {{ args }} {{ fw_elf }}
+
+# Live simulator on a socat virtual serial port for ICT-SCAN PRO (Ctrl+C stops it)
+sim scenario="good" *args:
+    cargo build -q -p ict-sim
+    scripts/sim-pty.sh --scenario {{ scenario }} {{ args }}
+
+# ICT-SCAN PRO with the `just sim` port in its port menu (run `just sim` in another terminal)
+app:
+    python3 scripts/ictscan-with-sim.py "{{ app_dir }}/testuj_plytke.py" "${XDG_RUNTIME_DIR:-/tmp}/ict-sim/app"
+
+# Serial contract check (verify-serial) against ict-sim for one scenario
+verify-sim scenario="good":
+    cargo build -q -p ict-sim
+    .claude/skills/verify-serial/verify.sh -- target/debug/ict-sim --scenario {{ scenario }}
 
 # Full verification: fmt-check, host clippy, host tests, firmware cross-check
 check: fmt-check lint-host test check-fw

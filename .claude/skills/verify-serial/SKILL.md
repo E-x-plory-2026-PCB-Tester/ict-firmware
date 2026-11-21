@@ -19,7 +19,9 @@ cargo build -p ict-sim
   (default 2000 ms; the app's hard timeout is 4500 ms).
 - `DRAIN_MS=<ms>` discards input until the line is quiet that long before sending `PING`.
 - `verify.sh -- <cmd> [args…]` tests any program that speaks the protocol on stdin/stdout
-  (e.g. `-- target/debug/ict-sim --scenario open-circuit` once scenarios exist).
+  (e.g. `-- target/debug/ict-sim --scenario cal-short`). `just verify-sim <scenario>` builds
+  `ict-sim` and runs exactly that. Scenarios: `good`, `short`, `bad-resistor`,
+  `reversed-diode`, `open`, `cal-short` (`target/debug/ict-sim --help`).
 
 ## What the script does
 
@@ -44,12 +46,14 @@ cause in `ict-core`/`ict-sim`, never by loosening the checks: they mirror the ap
 ## Manual session with the real desktop app
 
 ```bash
-socat -d -d PTY,rawer,echo=0,link=/tmp/ict-sim PTY,rawer,echo=0,link=/tmp/ict-app &
-target/debug/ict-sim </tmp/ict-sim >/tmp/ict-sim &
-# Point ICT-SCAN PRO at /tmp/ict-app, 115200 baud (baud is ignored on a PTY).
+just sim reversed-diode   # socat PTY pair + ict-sim --port; prints the app-side /dev/pts/N
+just app                  # in a 2nd terminal: ICT-SCAN PRO with that port in its menu
 ```
 
-Kill both background jobs when done (`kill %1 %2`).
+The app's port menu (pyserial `comports()`) never lists PTYs, hence `just app` (wraps
+`comports`, app unchanged) or a root symlink `/dev/ttyUSB-ictsim -> /dev/pts/N`. Enter in the
+`just sim` terminal (or `kill -USR1 <pid>`) presses the simulated trigger button. Ctrl+C stops
+socat and the simulator.
 
 ## Real hardware
 
