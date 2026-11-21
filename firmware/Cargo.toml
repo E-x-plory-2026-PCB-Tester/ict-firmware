@@ -1,5 +1,6 @@
 [package]
 edition      = "2024"
+license      = "GPL-3.0-or-later"
 name         = "firmware"
 publish      = false
 rust-version = "1.95"
