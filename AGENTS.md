@@ -1,0 +1,91 @@
+# ict-firmware — agent contract
+
+Firmware for an in-circuit-test fixture (ESP32 + two CD74HC4067 muxes) that talks to the
+**ICT-SCAN PRO** desktop app (Python) over USB serial. Only non-obvious rules live here.
+
+## Repo layout and toolchains
+
+| Path | Toolchain | Role |
+|---|---|---|
+| `crates/ict-core` | `stable` | `#![no_std]` lib. All protocol, scan sequencing and JSON formatting, behind hardware traits. `std` feature = host-only extras; never required by core logic. No `esp-hal` imports. |
+| `crates/ict-sim` | `stable` | Host bin. Runs `ict-core` against simulated PCB faults. Speaks the protocol on **stdin/stdout**; logs go to stderr only (stdout is the wire). |
+| `firmware/` | `esp` (`firmware/rust-toolchain.toml`) | esp-hal 1.2 bare-metal bin for `xtensa-esp32-none-elf`, `build-std = ["core"]`. Thin: pin wiring + hardware-trait impls for `ict-core`. |
+
+- `firmware/` is **excluded** from the root workspace (own `Cargo.lock`, own `target/`) so host
+  `cargo test` / rust-analyzer never see Xtensa. Never add it to `members`.
+- `firmware/` depends on `ict-core` with `default-features = false`; anything std-only in
+  `ict-core` must sit behind `#[cfg(feature = "std")]` or the firmware build breaks.
+- `~/export-esp.sh` is sourced only inside `justfile` recipes (`{{ esp }}` helper = throwaway
+  `bash -c` subshell). Never source it from shell configs. Plain `cargo` in `firmware/` without
+  it fails in `build.rs` with a hint; use `just check-fw` / `just build-fw` instead.
+- rust-analyzer diagnostics like ``can't find crate for `core` `` inside `firmware/` or the
+  cargo registry are expected (build-std). `just check-fw` is the source of truth.
+- Protocol constants live in `ict_core::protocol`; use them, never re-type literals. The host
+  smoke test pins them to this contract.
+
+## Verification
+
+- `just check` = `fmt-check` + `lint-host` + `test` + `check-fw` (real Xtensa cross-check).
+  It must pass with zero warnings before any commit. Warm run ≈ 0.5 s.
+- `.claude/settings.json` hooks: PostToolUse runs `rustfmt` on edited `.rs` files; Stop runs the
+  same four gates and blocks finishing on failure (one retry; `stop_hook_active` guard).
+- Lints (root `[workspace.lints]`, mirrored in `firmware/Cargo.toml` `[lints]`; keep both in
+  sync): `unsafe_code` deny; `clippy::all` deny; `pedantic` warn (= error under `-D warnings`);
+  `unwrap_used` / `expect_used` / `panic` deny outside tests. Silence narrowly with
+  `#[allow(lint, reason = "...")]`. Firmware init errors that cannot happen with a constant
+  config → `esp_hal::system::software_reset()`, not `panic!`.
+- `just fmt` uses one stable `rustfmt` for both trees (root `rustfmt.toml` applies to both).
+- Serial contract end-to-end without hardware: `verify-serial` skill.
+
+## USB serial protocol (contract with ICT-SCAN PRO; do not change unilaterally)
+
+- UART0 via the on-board USB bridge, **115200 baud**, 8N1. The app times out after **4.5 s**.
+- ASCII lines terminated by a bare `\n` (no `\r`), both directions.
+- `PING\n` → `PONG\n`
+- `SCAN\n` → exactly one line of compact JSON, emitted in this key order:
+  `{"board_id":"...","scan_ms":380,"readings":[{"a":0,"b":1,"mv":410},...]}`
+  - Top-level keys exactly `board_id` (string), `scan_ms` (integer ms), `readings`.
+  - `readings`: all **240 directed pairs** over 16 channels: every `(a, b)` with `a != b`,
+    both `a->b` and `b->a`. Each entry has keys exactly `a`, `b` (0..=15), `mv`.
+  - `mv`: integer millivolts in `0..=3300` from eFuse-calibrated ADC1; **raw code ≥ 4085
+    (saturation) → report `3300`**.
+  - No embedded newlines. Nothing else may reach UART0 during a scan: no logs, no
+    `esp_println!`, no banners. (esp-backtrace panic output is the only exception: fatal.)
+- Optional fixture trigger button: a press runs the same scan and emits the same single JSON
+  line, unsolicited. Never interleave it with a reply in progress.
+- After any reset the ESP32 ROM and 2nd-stage bootloader print a boot log (CRLF lines) on UART0
+  before our code runs (opening the port may reset the board). The host must tolerate it;
+  don't "fix" it with a strapping pin.
+
+## ADC (esp-hal 1.2.x specifics)
+
+- ADC1 only (ADC2 is unusable alongside radio and not wired). Sense pin GPIO34 = ADC1_CH6,
+  attenuation `_11dB`, 12-bit. The ADC driver needs esp-hal's `unstable` feature.
+- Calibration = `AdcCalLine::<ADC1>::new_cal(Attenuation::_11dB)`: eFuse two-point if burned,
+  else eFuse Vref, else 1100 mV default; LUT above raw 2880 at 11 dB. Returns mV.
+- Enable the pin **uncalibrated** (`AdcConfig::enable_pin`, not `enable_pin_with_cal`) so the raw
+  code stays visible: `raw >= 4085 → 3300`, else `cal.adc_val(raw)` clamped to `0..=3300`.
+  `enable_pin_with_cal` returns mV only and makes the saturation rule impossible.
+
+## Pinout: NodeMCU-ESP32 (ESP-WROOM-32D), 30- and 38-pin boards, no strapping pins
+
+| Signal | GPIO | Notes |
+|---|---|---|
+| ADC sense (ADC1_CH6) | 34 | Input-only. Divider tap after `R_ref = 3.3 kΩ`. |
+| MUX A `S0..S3` (CD74HC4067, source) | 16, 17, 18, 19 | |
+| MUX B `S0..S3` (CD74HC4067, sink) | 21, 22, 23, 25 | |
+| `MUX_EN` (shared, **active-LOW**) | 26 | HIGH at boot = both muxes off. |
+| Trigger button (optional) | 27 | Active-LOW, internal pull-up. |
+| UART0 TX / RX | 1 / 3 | On-board USB bridge. |
+
+- Mux switching order, always: `MUX_EN` HIGH → set `S0..S3` on both muxes → `MUX_EN` LOW →
+  settle → sample. Changing `S0..S3` while enabled glitches current into other channels.
+- Never use GPIO6–11 (module flash) or strapping pins 0, 2, 5, 12, 15.
+- GPIO16/17 are free on WROOM-32D (datasheet v2.8). `esp-generate`'s template marks GPIO16
+  reserved; that only applies to PSRAM modules (WROVER, WROOM-32E with in-package PSRAM).
+
+## Git
+
+- Conventional Commits: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `build:`, `chore:`,
+  `ci:`; optional scope (`feat(core): ...`, `fix(fw): ...`, `test(sim): ...`).
+- `just check` green before every commit. Commit `firmware/Cargo.lock` and root `Cargo.lock`.
