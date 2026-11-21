@@ -17,6 +17,10 @@ use ict_core::{Adc, Clock, MuxBus, Pair, RxEvent, SerialPort, TriggerButton};
 /// several ms). Never reached on working silicon.
 const ADC_POLL_LIMIT: u32 = 100_000;
 
+/// Polls per read once the ADC has timed out, until a conversion completes again: a dead ADC
+/// then costs one timeout per scan instead of one per sample (minutes per scan).
+const ADC_STUCK_POLL_LIMIT: u32 = 1;
+
 /// Reported when the ADC never finishes: reads as an open circuit instead of hanging the scan
 /// with a pair connected.
 const ADC_STUCK_RAW: u16 = 4095;
@@ -39,6 +43,8 @@ pub struct EspBoard<'d> {
     pub button: Input<'d>,
     /// Busy-wait delay.
     pub delay: Delay,
+    /// The last conversion timed out; start `false`.
+    pub adc_stuck: bool,
 }
 
 fn drive_select(pins: &mut [Output<'_>; 4], bits: [bool; 4]) {
@@ -65,11 +71,18 @@ impl MuxBus for EspBoard<'_> {
 impl Adc for EspBoard<'_> {
     fn read_raw(&mut self) -> u16 {
         // On ESP32, `read_oneshot` only ever returns `WouldBlock` while converting.
-        for _ in 0..ADC_POLL_LIMIT {
+        let limit = if self.adc_stuck {
+            ADC_STUCK_POLL_LIMIT
+        } else {
+            ADC_POLL_LIMIT
+        };
+        for _ in 0..limit {
             if let Ok(raw) = self.adc.read_oneshot(&mut self.sense) {
+                self.adc_stuck = false;
                 return raw;
             }
         }
+        self.adc_stuck = true;
         ADC_STUCK_RAW
     }
 

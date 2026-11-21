@@ -99,6 +99,7 @@ fn main() -> ! {
         cal,
         button,
         delay: Delay::new(),
+        adc_stuck: false,
     };
     let mut fixture = Fixture::new(board, EspSerial { uart }, board_id, FixtureConfig::DEFAULT);
     loop {
