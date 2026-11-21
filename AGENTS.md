@@ -32,8 +32,11 @@ Firmware for an in-circuit-test fixture (ESP32 + two CD74HC4067 muxes) that talk
 - Lints (root `[workspace.lints]`, mirrored in `firmware/Cargo.toml` `[lints]`; keep both in
   sync): `unsafe_code` deny; `clippy::all` deny; `pedantic` warn (= error under `-D warnings`);
   `unwrap_used` / `expect_used` / `panic` deny outside tests. Silence narrowly with
-  `#[allow(lint, reason = "...")]`. Firmware init errors that cannot happen with a constant
-  config → `esp_hal::system::software_reset()`, not `panic!`.
+  `#[allow(lint, reason = "...")]`. `lint-host` also lints `ict-core` with
+  `--no-default-features`: nothing else catches warnings in its no-std (firmware) build.
+- Unrecoverable firmware init errors (e.g. a rejected constant config): `panic!` under a narrow
+  `#[allow(clippy::panic, reason)]` so esp-backtrace reports once and halts. Never
+  `software_reset()`: the same error recurs every boot and floods UART0 with boot logs.
 - `just fmt` uses one stable `rustfmt` for both trees (root `rustfmt.toml` applies to both).
 - Serial contract end-to-end without hardware: `verify-serial` skill.
 
@@ -41,21 +44,29 @@ Firmware for an in-circuit-test fixture (ESP32 + two CD74HC4067 muxes) that talk
 
 - UART0 via the on-board USB bridge, **115200 baud**, 8N1. The app times out after **4.5 s**.
 - ASCII lines terminated by a bare `\n` (no `\r`), both directions.
+- Only protocol lines ever reach UART0, idle or busy: command replies and button-scan lines.
+  No logs, `esp_println!`, banners or heartbeats, ever. (esp-backtrace panic output is the only
+  exception: fatal.) The app matches replies line by line, so any stray line breaks it.
 - `PING\n` → `PONG\n`
-- `SCAN\n` → exactly one line of compact JSON, emitted in this key order:
+- `SCAN\n` → exactly one line of compact JSON, keys in exactly this order (verify-serial checks it):
   `{"board_id":"...","scan_ms":380,"readings":[{"a":0,"b":1,"mv":410},...]}`
   - Top-level keys exactly `board_id` (string), `scan_ms` (integer ms), `readings`.
   - `readings`: all **240 directed pairs** over 16 channels: every `(a, b)` with `a != b`,
     both `a->b` and `b->a`. Each entry has keys exactly `a`, `b` (0..=15), `mv`.
   - `mv`: integer millivolts in `0..=3300` from eFuse-calibrated ADC1; **raw code ≥ 4085
     (saturation) → report `3300`**.
-  - No embedded newlines. Nothing else may reach UART0 during a scan: no logs, no
-    `esp_println!`, no banners. (esp-backtrace panic output is the only exception: fatal.)
-- Optional fixture trigger button: a press runs the same scan and emits the same single JSON
-  line, unsolicited. Never interleave it with a reply in progress.
+  - No embedded newlines.
+- Optional fixture trigger button: a press runs the same scan and emits the same JSON line,
+  unsolicited. A scan line is identical whatever started it, so these arbitration rules hold:
+  - Debounced: one scan per press, re-armed only after release.
+  - Ignored while host bytes are pending or a command is being answered.
+  - `SCAN` arriving during a button scan is answered by that scan's line (no second line);
+    `PING` arriving during one is answered right after it.
+  - App side: any JSON line is a scan result, even while waiting for `PONG`.
 - After any reset the ESP32 ROM and 2nd-stage bootloader print a boot log (CRLF lines) on UART0
-  before our code runs (opening the port may reset the board). The host must tolerate it;
-  don't "fix" it with a strapping pin.
+  before our code runs, and bytes sent meanwhile are lost. Opening the port may reset the board.
+  So after opening, the app must drain input until quiet (~1.5 s) or retry `PING` until `PONG`
+  before its first real command. Don't "fix" the boot log with a strapping pin.
 
 ## ADC (esp-hal 1.2.x specifics)
 
@@ -74,12 +85,19 @@ Firmware for an in-circuit-test fixture (ESP32 + two CD74HC4067 muxes) that talk
 | ADC sense (ADC1_CH6) | 34 | Input-only. Divider tap after `R_ref = 3.3 kΩ`. |
 | MUX A `S0..S3` (CD74HC4067, source) | 16, 17, 18, 19 | |
 | MUX B `S0..S3` (CD74HC4067, sink) | 21, 22, 23, 25 | |
-| `MUX_EN` (shared, **active-LOW**) | 26 | HIGH at boot = both muxes off. |
+| `MUX_EN` (shared, **active-LOW**) | 26 | **External ~10 kΩ pull-up to 3V3 required.** |
 | Trigger button (optional) | 27 | Active-LOW, internal pull-up. |
 | UART0 TX / RX | 1 / 3 | On-board USB bridge. |
 
+- GPIO26 is an undriven input from every reset (power-on, port-open, `software_reset`) until
+  `main` runs, i.e. through ROM + bootloader. The pull-up is what keeps both muxes off then;
+  `main` drives `MUX_EN` HIGH before touching anything else.
 - Mux switching order, always: `MUX_EN` HIGH → set `S0..S3` on both muxes → `MUX_EN` LOW →
-  settle → sample. Changing `S0..S3` while enabled glitches current into other channels.
+  settle → sample → `MUX_EN` HIGH. Muxes are off after every scan and on every early return or
+  error path. Changing `S0..S3` while enabled glitches current into other channels.
+- A panic halts without reset (esp-backtrace) and leaves GPIOs as they were, so a panic
+  mid-scan leaves a pair connected. Scan code must not panic (no indexing that can go out
+  of bounds, no unchecked arithmetic).
 - Never use GPIO6–11 (module flash) or strapping pins 0, 2, 5, 12, 15.
 - GPIO16/17 are free on WROOM-32D (datasheet v2.8). `esp-generate`'s template marks GPIO16
   reserved; that only applies to PSRAM modules (WROVER, WROOM-32E with in-package PSRAM).
