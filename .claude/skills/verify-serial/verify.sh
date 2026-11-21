@@ -86,15 +86,15 @@ problems=$(jq -r '
   def ch: int and . >= 0 and . < 16;
   if type != "object" then "top level must be an object"
   else
-    (if keys != ["board_id", "readings", "scan_ms"]
-       then "top-level keys must be exactly board_id, scan_ms, readings (got \(keys | join(",")))" else empty end),
+    (if keys_unsorted != ["board_id", "scan_ms", "readings"]
+       then "top-level keys must be exactly board_id, scan_ms, readings in that order (got \(keys_unsorted | join(",")))" else empty end),
     (if (.board_id | type) != "string" then "board_id must be a string" else empty end),
     (if (.scan_ms | int and . >= 0) | not then "scan_ms must be a non-negative integer" else empty end),
     (if (.readings | type) != "array" then "readings must be an array"
      else
        (if (.readings | length) != 240 then "readings has \(.readings | length) entries, expected 240" else empty end),
        (.readings | to_entries[] | .key as $i | .value |
-          if type != "object" or keys != ["a", "b", "mv"] then "readings[\($i)]: keys must be exactly a, b, mv"
+          if type != "object" or keys_unsorted != ["a", "b", "mv"] then "readings[\($i)]: keys must be exactly a, b, mv in that order"
           elif ((.a | ch) and (.b | ch)) | not then "readings[\($i)]: a/b must be integers 0..=15"
           elif .a == .b then "readings[\($i)]: a == b (\(.a))"
           elif (.mv | int and . >= 0 and . <= 3300) | not then "readings[\($i)]: mv=\(.mv) outside 0..=3300"
@@ -104,7 +104,7 @@ problems=$(jq -r '
      end)
   end' "$dir/scan.json" | head -n 20)
 [[ -z "$problems" ]] || fail $'SCAN JSON violates the contract:\n'"$problems"
-echo "ok   SCAN -> 240 directed pairs, keys exact, mv in 0..=3300 (board_id=$(jq -r .board_id "$dir/scan.json"), scan_ms=$(jq .scan_ms "$dir/scan.json"))"
+echo "ok   SCAN -> 240 directed pairs, keys exact and ordered, mv in 0..=3300 (board_id=$(jq -r .board_id "$dir/scan.json"), scan_ms=$(jq .scan_ms "$dir/scan.json"))"
 
 # 5. Latency and UART hygiene
 ((scan_ms_rt < budget_ms)) || fail "SCAN round-trip ${scan_ms_rt} ms exceeds budget ${budget_ms} ms (host limit 4500 ms)"

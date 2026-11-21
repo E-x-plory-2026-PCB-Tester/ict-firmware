@@ -29,9 +29,9 @@ cargo build -p ict-sim
    `ict-sim` must speak the protocol on stdin/stdout and keep logs on **stderr** only.
 3. Opens `$tmp/app` as the desktop app would and checks:
    - `PING\n` -> exactly `PONG\n` (bare LF, no CR).
-   - `SCAN\n` -> one line holding exactly one JSON object with keys exactly
+   - `SCAN\n` -> one line holding exactly one JSON object with keys exactly, in this order,
      `board_id` (string), `scan_ms` (non-negative int), `readings` (array).
-   - `readings`: exactly 240 objects with keys exactly `a`, `b`, `mv`; `a`, `b` integers
+   - `readings`: exactly 240 objects with keys exactly `a`, `b`, `mv` in that order; `a`, `b` integers
      `0..=15`, `a != b`, all 240 ordered pairs distinct (both `a->b` and `b->a`); `mv` an
      integer in `0..=3300`.
    - SCAN round-trip under the budget, and nothing else arrives within 300 ms after the reply
