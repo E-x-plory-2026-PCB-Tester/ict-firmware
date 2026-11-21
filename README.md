@@ -68,9 +68,11 @@ in ICT-SCAN PRO; only one program can hold it. Check the board without the app:
 DRAIN_MS=1500 .claude/skills/verify-serial/verify.sh -- socat - /dev/ttyUSB0,rawer,b115200
 ```
 
-One scan takes ~0.3 s and its 6.3 KB reply ~0.55 s at 115200 baud: about 0.85 s end to end
-(measured on the simulator, which models ESP32 ADC timing) against the app's 4.5 s timeout.
-The worst case, with slowly charging rail capacitors, is bounded at about 1.25 s.
+One scan takes ~0.2 s on the ESP32 model (~0.3 s in the debug simulator, whose circuit solver
+adds host time) and its ~6.0 KB reply ~0.52 s at 115200 baud: about 0.8 s end to end (measured
+on the simulator) against the app's 4.5 s timeout. The worst case, when many pairs keep
+drifting and use up the scan's settling budget (`240 × (settle + 2 windows)` plus 0.4 s), is
+bounded at about 1.25 s.
 
 ## Wiring (NodeMCU ESP32 / ESP-WROOM-32D)
 
@@ -106,9 +108,14 @@ Notes for the builder:
   3300, a short about 134 mV, a silicon diode about 0.7 V forward and 3300 reverse. `R_cal`
   (≈ 140 Ω of mux on-resistance and wiring) is measured by the app's **⚙ Kalibruj**: remove
   the board and join any two needles with a wire.
-- Each pair settles adaptively (until consecutive sample windows agree, within a time
-  budget), which covers typical rail decoupling (≤ ~10 µF). Large bulk capacitors (tens of µF
-  and up) charge far too slowly through 3.3 kΩ to settle within a scan: readings across such a
-  rail depend on its residual charge, so judge that rail's result with care.
+- Each pair settles adaptively (until consecutive sample windows agree, within 20 ms per pair
+  and 0.4 s per scan), which covers rail decoupling up to about 1 µF. From a few µF to a few
+  tens of µF the pairs across the rail hit the time limit and report a partial charge (in the
+  simulator, 10 µF on a 10 kΩ rail reads ~1.4 V instead of ~2.5 V) that depends on the rail's
+  residual charge, e.g. on how long ago the previous scan ran: judge that rail with care.
+- Larger bulk capacitors (≳ 50 µF) charge so slowly through 3.3 kΩ that consecutive windows
+  agree at once: the pair is accepted as settled and reads close to a dead short (~0.4 V at
+  47 µF, ~0.14 V from 100 µF up, vs ~0.134 V for a real short) on a good board too, so the
+  fixture cannot detect a `VCC`-`GND` short on such a rail.
 - Do not change any GPIO. `GPIO6`–`11` belong to the module's flash, and `0`, `2`, `5`, `12`,
   `15` are strapping pins.

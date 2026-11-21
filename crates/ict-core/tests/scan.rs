@@ -218,7 +218,7 @@ fn per_pair_limit_caps_a_single_slow_pair() {
 fn default_scan_time_leaves_room_for_transmit() {
     let mut b = board();
     let (_, stats) = run_scan(&mut b, &ScanConfig::DEFAULT);
-    // ~6.3 KB at 115200 baud takes ~550 ms; keep the scan itself well under 0.5 s.
+    // ~6.0 KB at 115200 baud takes ~520 ms; keep the scan itself well under 0.5 s.
     assert!(stats.scan_ms < 400, "scan_ms = {}", stats.scan_ms);
     assert_eq!(
         u64::from(stats.scan_ms),

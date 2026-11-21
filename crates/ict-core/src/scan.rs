@@ -10,8 +10,10 @@
 //! drifting may take extra windows, bounded per pair by [`ScanConfig::max_pair_us`] and per
 //! scan by [`ScanConfig::extra_budget_us`]. The worst case is therefore
 //! `240 × (settle + 2 windows) + extra_budget_us`, which keeps scan + transmit far inside the
-//! desktop app's 4.5 s timeout. The sequence is deterministic, so a capacitor that cannot fully
-//! charge in time still reads the same on the golden sample and on the board under test.
+//! desktop app's 4.5 s timeout. A capacitor that cannot fully charge in time reads a partial
+//! charge that depends on its charge when the pair starts (left by earlier pairs, including the
+//! previous scan's reverse pairs, and decaying with the time since), so such readings need not
+//! repeat between the golden sample and the board under test.
 
 use core::ops::{Deref, DerefMut};
 
@@ -22,8 +24,8 @@ use crate::protocol::{MV_MAX, PAIR_COUNT};
 /// Largest accepted [`ScanConfig::window`].
 pub const MAX_WINDOW: u8 = 64;
 
-/// Scan timing knobs. [`ScanConfig::DEFAULT`] targets ~0.3 s per scan on an ESP32
-/// (~40 µs per ADC1 conversion).
+/// Scan timing knobs. [`ScanConfig::DEFAULT`] targets ~0.2 s per scan on an ESP32
+/// (~40 µs per ADC1 conversion: 240 × (200 µs settle + 2 windows × 8 × 40 µs)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScanConfig {
     /// Wait after `MUX_EN` LOW before the first sample.
