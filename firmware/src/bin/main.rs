@@ -62,8 +62,13 @@ fn main() -> ! {
     let uart_config = UartConfig::default().with_baudrate(protocol::BAUD_RATE);
     let _uart = match Uart::new(peripherals.UART0, uart_config) {
         Ok(uart) => uart.with_rx(peripherals.GPIO3).with_tx(peripherals.GPIO1),
-        // Only reachable with an invalid constant config; panics are linted out.
-        Err(_) => esp_hal::system::software_reset(),
+        // A constant config fails the same way on every boot: report once and halt
+        // (esp-backtrace) instead of reset-looping and flooding UART0 with boot logs.
+        #[allow(
+            clippy::panic,
+            reason = "unrecoverable init error; esp-backtrace prints it and halts"
+        )]
+        Err(err) => panic!("UART0 init failed: {err:?}"),
     };
 
     let delay = Delay::new();
