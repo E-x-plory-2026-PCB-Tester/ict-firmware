@@ -83,15 +83,20 @@ Firmware for an in-circuit-test fixture (ESP32 + two CD74HC4067 muxes) that talk
 | Signal | GPIO | Notes |
 |---|---|---|
 | ADC sense (ADC1_CH6) | 34 | Input-only. Divider tap after `R_ref = 3.3 kΩ`. |
-| MUX A `S0..S3` (CD74HC4067, source) | 16, 17, 18, 19 | |
-| MUX B `S0..S3` (CD74HC4067, sink) | 21, 22, 23, 25 | |
-| `MUX_EN` (shared, **active-LOW**) | 26 | **External ~10 kΩ pull-up to 3V3 required.** |
-| Trigger button (optional) | 27 | Active-LOW, internal pull-up. |
+| MUX A `S0..S3` (CD74HC4067, source) | 32, 33, 25, 26 | |
+| MUX B `S0..S3` (CD74HC4067, sink) | 23, 22, 21, 19 | |
+| `MUX_EN` (shared, **active-LOW**) | 27 | **External ~10 kΩ pull-up to 3V3 required.** |
+| Trigger button (optional) | 14 | Active-LOW, internal pull-up. |
 | UART0 TX / RX | 1 / 3 | On-board USB bridge. |
 
-- GPIO26 is an undriven input from every reset (power-on, port-open, `software_reset`) until
-  `main` runs, i.e. through ROM + bootloader. The pull-up is what keeps both muxes off then;
-  `main` drives `MUX_EN` HIGH before touching anything else.
+- This is the wiring of the one physical fixture (30-pin HW-394), set by its builder. Exactly
+  one pinout, no build-time variants: firmware built for another wiring drives that wiring's
+  `MUX_EN` as an `S` line, i.e. muxes on permanently. A pin change updates `main.rs`, the
+  `EspBoard` doc comments in `firmware/src/lib.rs`, this table and the README wiring table in
+  one commit.
+- GPIO27 is undriven from every reset (power-on, port-open, `software_reset`) until `main`
+  runs, i.e. through ROM + bootloader. The pull-up is what keeps both muxes off then; `main`
+  drives `MUX_EN` HIGH before touching anything else.
 - Mux switching order, always: `MUX_EN` HIGH → set `S0..S3` on both muxes → `MUX_EN` LOW →
   settle → sample → `MUX_EN` HIGH. Muxes are off after every scan and on every early return or
   error path. Changing `S0..S3` while enabled glitches current into other channels.
@@ -99,8 +104,8 @@ Firmware for an in-circuit-test fixture (ESP32 + two CD74HC4067 muxes) that talk
   mid-scan leaves a pair connected. Scan code must not panic (no indexing that can go out
   of bounds, no unchecked arithmetic).
 - Never use GPIO6–11 (module flash) or strapping pins 0, 2, 5, 12, 15.
-- GPIO16/17 are free on WROOM-32D (datasheet v2.8). `esp-generate`'s template marks GPIO16
-  reserved; that only applies to PSRAM modules (WROVER, WROOM-32E with in-package PSRAM).
+- GPIO32/33 are the optional 32 kHz crystal pins; NodeMCU boards fit no crystal, so they are
+  plain GPIOs here. GPIO14 is JTAG `MTMS`: no JTAG debugging while the button is wired.
 
 ## Git
 
