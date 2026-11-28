@@ -76,7 +76,8 @@ bounded at about 1.25 s.
 
 ## Wiring (NodeMCU ESP32 / ESP-WROOM-32D)
 
-Works with the 30- and 38-pin NodeMCU boards. No strapping or flash pins are used.
+Works with the 30- and 38-pin NodeMCU boards; the fixture is built on a 30-pin HW-394. No
+strapping or flash pins are used.
 
 ```
  3V3 ──[R_ref 3.3 kΩ]──┬──────────────── GPIO34 (ADC1_CH6)  [optional Schottky clamp]
@@ -90,16 +91,16 @@ Works with the 30- and 38-pin NodeMCU boards. No strapping or flash pins are use
 |---|---|---|
 | ESP32 `3V3` | VCC (pin 24) of both CD74HC4067 | Muxes run at 3.3 V |
 | ESP32 `GND` | GND (pin 12) of both muxes | Common ground |
-| ESP32 `GPIO26` | `E` (pin 15) of **both** muxes | Shared `MUX_EN`, active-LOW |
-| `GPIO26` | **10 kΩ to `3V3` (mandatory)** | Keeps both muxes off during reset and boot, before the firmware drives the pin |
-| ESP32 `GPIO16`, `17`, `18`, `19` | Mux A `S0`, `S1`, `S2`, `S3` | Mux A = source |
-| ESP32 `GPIO21`, `22`, `23`, `25` | Mux B `S0`, `S1`, `S2`, `S3` | Mux B = sink |
+| ESP32 `GPIO27` | `E` (pin 15) of **both** muxes | Shared `MUX_EN`, active-LOW |
+| `GPIO27` | **10 kΩ to `3V3` (mandatory)** | Keeps both muxes off during reset and boot, before the firmware drives the pin. Scans work without it, so a missing one goes unnoticed |
+| ESP32 `GPIO32`, `33`, `25`, `26` | Mux A `S0`, `S1`, `S2`, `S3` | Mux A = source |
+| ESP32 `GPIO23`, `22`, `21`, `19` | Mux B `S0`, `S1`, `S2`, `S3` | Mux B = sink |
 | `3V3` → `R_ref` 3.3 kΩ → node **TAP** | Mux A `SIG` (pin 1) | ≤ 1 mA into the board under test |
 | node **TAP** | ESP32 `GPIO34` | ADC sense (input-only pin) |
 | Mux B `SIG` (pin 1) | `GND` | |
 | Mux A `C`*n* and Mux B `C`*n* | Test needle *n* (*n* = 0..15) | Both muxes' channel *n* go to the same needle |
 | `GPIO34` | Optional Schottky clamp (e.g. BAT54S: to `GND` and to `3V3`), ~1 kΩ in series to `GPIO34` | Fit it for boards with rail capacitors (see notes) |
-| `GPIO27` | Optional push button to `GND` | Trigger button; internal pull-up, no resistor needed |
+| `GPIO14` | Optional push button to `GND` | Trigger button; internal pull-up, no resistor needed |
 
 Notes for the builder:
 
@@ -121,8 +122,8 @@ Notes for the builder:
   charges such a rail backwards, and if it has not discharged by the next `0 → 15` pair, it
   pulls the tap and `GPIO34` below ground (absolute maximum −0.3 V). The clamp holds that to a
   Schottky drop; the series resistor limits the current.
-- Do not change any GPIO. `GPIO6`–`11` belong to the module's flash, and `0`, `2`, `5`, `12`,
-  `15` are strapping pins.
+- Do not change any GPIO: the firmware has exactly this one pinout. `GPIO6`–`11` belong to the
+  module's flash, and `0`, `2`, `5`, `12`, `15` are strapping pins.
 
 ## License
 
