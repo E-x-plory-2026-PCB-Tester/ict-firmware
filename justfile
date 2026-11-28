@@ -42,7 +42,9 @@ test:
 [working-directory('firmware')]
 check-fw:
     {{ esp }} cargo check
+    {{ esp }} cargo check --features pinout-hw394
     {{ esp }} cargo clippy -- -D warnings
+    {{ esp }} cargo clippy --features pinout-hw394 -- -D warnings
 
 # Release build of firmware/ for ESP-WROOM-32D
 [working-directory('firmware')]

@@ -27,7 +27,8 @@ const ADC_STUCK_RAW: u16 = 4095;
 
 /// Mux, ADC, time base and trigger button of the fixture.
 pub struct EspBoard<'d> {
-    /// Shared active-LOW enable of both muxes (`GPIO26`).
+    /// Shared active-LOW enable of both muxes (`GPIO26` by default; `GPIO27` with
+    /// `pinout-hw394`).
     pub mux_en: Output<'d>,
     /// Mux A (source) `S0..S3`.
     pub mux_a: [Output<'d>; 4],
@@ -39,7 +40,8 @@ pub struct EspBoard<'d> {
     pub sense: AdcPin<GPIO34<'d>, ADC1<'d>>,
     /// eFuse line-fit calibration for raw → mV.
     pub cal: AdcCalLine<ADC1<'d>>,
-    /// Active-LOW trigger button with pull-up (`GPIO27`).
+    /// Active-LOW trigger button with pull-up (`GPIO27` by default; `GPIO14` with
+    /// `pinout-hw394`).
     pub button: Input<'d>,
     /// Busy-wait delay.
     pub delay: Delay,

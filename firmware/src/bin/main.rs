@@ -25,6 +25,37 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// `board_id` prefix; the eFuse base MAC follows as 12 hex digits.
 const BOARD_ID_PREFIX: &str = "ICT-";
 
+// Shared MUX_EN is active-LOW: drive it HIGH (both muxes off) before anything else, in
+// particular before any S0..S3 line is driven.
+macro_rules! wire_mux_and_button {
+    (
+        $peripherals:ident,
+        en: $en:ident,
+        a: [$a0:ident, $a1:ident, $a2:ident, $a3:ident],
+        b: [$b0:ident, $b1:ident, $b2:ident, $b3:ident],
+        btn: $btn:ident $(,)?
+    ) => {{
+        let mux_en = Output::new($peripherals.$en, Level::High, OutputConfig::default());
+        let mux_a = [
+            Output::new($peripherals.$a0, Level::Low, OutputConfig::default()),
+            Output::new($peripherals.$a1, Level::Low, OutputConfig::default()),
+            Output::new($peripherals.$a2, Level::Low, OutputConfig::default()),
+            Output::new($peripherals.$a3, Level::Low, OutputConfig::default()),
+        ];
+        let mux_b = [
+            Output::new($peripherals.$b0, Level::Low, OutputConfig::default()),
+            Output::new($peripherals.$b1, Level::Low, OutputConfig::default()),
+            Output::new($peripherals.$b2, Level::Low, OutputConfig::default()),
+            Output::new($peripherals.$b3, Level::Low, OutputConfig::default()),
+        ];
+        let button = Input::new(
+            $peripherals.$btn,
+            InputConfig::default().with_pull(Pull::Up),
+        );
+        (mux_en, mux_a, mux_b, button)
+    }};
+}
+
 /// Brings the fixture up in its safe state, then runs the `ict-core` state machine forever.
 /// Nothing but protocol replies ever reaches UART0.
 #[allow(
@@ -36,24 +67,21 @@ fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    // Shared MUX_EN is active-LOW: drive it HIGH (both muxes off) before anything else, in
-    // particular before any S0..S3 line is driven.
-    let mux_en = Output::new(peripherals.GPIO26, Level::High, OutputConfig::default());
-    let mux_a = [
-        Output::new(peripherals.GPIO16, Level::Low, OutputConfig::default()),
-        Output::new(peripherals.GPIO17, Level::Low, OutputConfig::default()),
-        Output::new(peripherals.GPIO18, Level::Low, OutputConfig::default()),
-        Output::new(peripherals.GPIO19, Level::Low, OutputConfig::default()),
-    ];
-    let mux_b = [
-        Output::new(peripherals.GPIO21, Level::Low, OutputConfig::default()),
-        Output::new(peripherals.GPIO22, Level::Low, OutputConfig::default()),
-        Output::new(peripherals.GPIO23, Level::Low, OutputConfig::default()),
-        Output::new(peripherals.GPIO25, Level::Low, OutputConfig::default()),
-    ];
-    let button = Input::new(
-        peripherals.GPIO27,
-        InputConfig::default().with_pull(Pull::Up),
+    #[cfg(not(feature = "pinout-hw394"))]
+    let (mux_en, mux_a, mux_b, button) = wire_mux_and_button!(
+        peripherals,
+        en: GPIO26,
+        a: [GPIO16, GPIO17, GPIO18, GPIO19],
+        b: [GPIO21, GPIO22, GPIO23, GPIO25],
+        btn: GPIO27,
+    );
+    #[cfg(feature = "pinout-hw394")]
+    let (mux_en, mux_a, mux_b, button) = wire_mux_and_button!(
+        peripherals,
+        en: GPIO27,
+        a: [GPIO32, GPIO33, GPIO25, GPIO26],
+        b: [GPIO23, GPIO22, GPIO21, GPIO19],
+        btn: GPIO14,
     );
 
     // ADC1_CH6 on GPIO34. The pin stays uncalibrated so the raw code is visible for the
